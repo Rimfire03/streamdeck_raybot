@@ -39,7 +39,34 @@ function migrateSettings(ctx, action, settings) {
   if (changed) send({ event: "setSettings", context: ctx, payload: next });
   return next;
 }
-function saveGlobal(g) { global = g; send({ event: "setGlobalSettings", context: args.pluginUUID, payload: g }); }
+function saveGlobal(g) { global = g; send({ event: "setGlobalSettings", context: args.pluginUUID, payload: g }); setImmediate(resync); } // Stream Deck ne renvoie pas au plugin ce qu'il enregistre
+
+// ---- Liaison absente ou refusée : tous les outils qui parlent au site affichent « Lier », un appui lance la liaison.
+let rejected = ""; // dernier jeton que le site ne connaît pas
+const linked = () => !!global.token && global.token !== rejected;
+function needsLink(c) {
+  if (!c || linked()) return false;
+  if (c.action === MODULES || c.action === QUEUE || c.action === GIVEAWAY) return true;
+  if (c.action === WHEEL) return !String(c.settings.wheel || "").trim(); // une adresse collée marche sans compte
+  if (c.action === EVENT) return !!global.token || !String(c.settings.alerts || "").trim();
+  return false;
+}
+function markLink() {
+  ctxs.forEach((c, id) => {
+    if (c.action === EVENT) return paint(id, tokenOf(c.settings));
+    const lier = needsLink(c);
+    if (!lier && !c.lier) return;
+    c.lier = lier;
+    send({ event: "setTitle", context: id, payload: lier ? { title: "Lier" } : {} }); // sans titre : celui de la touche revient
+  });
+}
+let synced = ""; // compte et site des flux en cours
+function resync() {
+  const now = `${global.token || ""}|${global.url || ""}`;
+  if (now !== synced) { synced = now; ov = null; rejected = ""; feeds.forEach((f) => clearInterval(f.timer)); feeds.clear(); view.clear(); }
+  markLink();
+  ctxs.forEach((_, c) => { refresh(c); startFeed(c); });
+}
 
 // Liaison au compte du site (flux « code appareil », comme Stream Launcher) : le navigateur s'ouvre sur le site, on clique « Autoriser », le jeton revient seul.
 let linking = false;
@@ -80,6 +107,11 @@ async function site(path, body) {
     signal: AbortSignal.timeout(20000),
   });
   const j = await r.json().catch(() => ({}));
+  if (r.status === 404 && String(j.error || "").startsWith("Télécommande")) {
+    if (rejected !== global.token) { rejected = global.token; markLink(); }
+    throw new Error("liaison refusée : relie le compte");
+  }
+  if (r.ok && rejected === global.token) { rejected = ""; markLink(); }
   if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
   return j;
 }
@@ -89,8 +121,11 @@ async function site(path, body) {
 let ov = null;
 async function overlays() {
   if (!global.token) return {};
-  if (!ov || ov.for !== global.token) ov = { for: global.token, data: await site("/overlays").catch(() => ({})) };
-  return ov.data;
+  if (ov && ov.for === global.token) return ov.data;
+  const token = global.token;
+  const data = await site("/overlays").catch(() => null); // un échec n'est pas mis en cache
+  if (data) ov = { for: token, data };
+  return data || {};
 }
 
 async function wheel(s, ctx) {
@@ -165,6 +200,7 @@ async function modules(s, ctx) {
 
 async function refresh(ctx) {
   const c = ctxs.get(ctx);
+  if (c && global.token && (c.action === WHEEL || c.action === GIVEAWAY)) return void overlays(); // vérifie que le jeton est accepté
   if (!c || (c.action !== MODULES && c.action !== QUEUE) || !global.token) return;
   try {
     const want = c.action === QUEUE ? [QUEUE_ID] : ids(c.settings.ids);
@@ -185,11 +221,12 @@ ws.onmessage = async ({ data }) => {
     case "didReceiveGlobalSettings":
       global = m.payload.settings || {};
       if (migrateGlobal()) break; // saveGlobal renvoie les réglages migrés
-      ov = null; autoAlerts = "";
-      ctxs.forEach((_, c) => { refresh(c); startFeed(c); });
+      autoAlerts = "";
+      resync();
       break;
     case "willAppear":
       ctxs.set(ctx, { action: m.action, settings: migrateSettings(ctx, m.action, m.payload.settings || {}) });
+      markLink();
       refresh(ctx);
       break;
     case "willDisappear":
@@ -204,11 +241,12 @@ ws.onmessage = async ({ data }) => {
       if (m.payload.cmd === "profiles") { try { toPI(m.action, ctx, { profiles: profiles() }); } catch (e) { toPI(m.action, ctx, { error: e.message }); } break; }
       if (m.payload.cmd === "link") { link(m.action, ctx); break; }
       if (m.payload.cmd === "unlink") { saveGlobal({ ...global, token: "", channel: "" }); toPI(m.action, ctx, { linked: false }); break; }
-      if (m.payload.cmd === "status") { toPI(m.action, ctx, { linked: !!global.token, channel: global.channel || "", previous: global.previous || "" }); break; }
+      if (m.payload.cmd === "status") { toPI(m.action, ctx, { linked: linked(), channel: global.channel || "", previous: global.previous || "", rejected: !!global.token && !linked() }); break; }
       if (m.payload.cmd === "list") site("/modules").then((r) => send({ event: "sendToPropertyInspector", action: m.action, context: ctx, payload: { modules: r.modules } })).catch((e) => send({ event: "sendToPropertyInspector", action: m.action, context: ctx, payload: { error: e.message } }));
       break;
     case "keyDown": {
       const s = (ctxs.get(ctx) || {}).settings || m.payload.settings || {};
+      if (needsLink(ctxs.get(ctx))) { link(m.action, ctx); break; }
       try {
         if (m.action === LAUNCHER) launcher(s);
         else if (m.action === FAVORITE) favorite(s);
@@ -360,7 +398,7 @@ function paint(ctx, tok) {
   const n = Math.min(Math.max(Number(me.settings?.parts) || g.length, 1), max);
   const pos = Math.min(view.get(tok) || 0, Math.max((f?.history.length || 1) - 1, 0));
   const chosen = g.map((id) => ctxs.get(id)?.settings?.content);
-  const c = card(f?.history[pos] ?? (f?.error || null), Math.max(g.indexOf(ctx), 0), n, pos, f?.history.length || 0, chosen);
+  const c = card(needsLink(me) ? "Appuyer pour lier le compte" : f?.history[pos] ?? (f?.error || null), Math.max(g.indexOf(ctx), 0), n, pos, f?.history.length || 0, chosen);
   send({ event: "setFeedback", context: ctx, payload: { canvas: c } });
 }
 const paintAll = (tok) => ctxs.forEach((c, id) => { if (c.action === EVENT && tokenOf(c.settings) === tok) paint(id, tok); });
@@ -384,12 +422,14 @@ async function pollSite(tok, f) {
     f.seeded = true;
     f.error = "";
     if (fresh || !f.painted) { f.painted = true; if (fresh) view.set(tok, 0); paintAll(tok); }
-  } catch (e) { f.error = e.message; log("événements : " + e.message); paintAll(tok); }
+  } catch (e) { if (f.error !== e.message) log("événements : " + e.message); f.error = e.message; paintAll(tok); }
 }
 
 async function poll(tok) {
   const f = feeds.get(tok);
+  if (!f) return;
   if (global.token) return pollSite(tok, f);
+  if (tok === "site") return; // compte délié
   // rien à afficher : on redemande l'historique au site toutes les 30 s (compte lié)
   if (!f.history.length && global.token && Date.now() - (f.lastSeed || 0) > 30000) { f.lastSeed = Date.now(); f.seeded = false; await seed(tok); if (f.history.length) paintAll(tok); }
   try {
@@ -445,5 +485,6 @@ ws.onmessage = (e) => {
   const f = feeds.get(tokenOf((ctxs.get(ctx) || {}).settings || {}));
   const tk = tokenOf((ctxs.get(ctx) || {}).settings || {});
   if (m.event === "dialRotate" && f) { view.set(tk, Math.max(0, Math.min((view.get(tk) || 0) + Math.sign(m.payload.ticks), f.history.length - 1))); paintAll(tk); }
+  if ((m.event === "dialDown" || m.event === "touchTap") && needsLink(ctxs.get(ctx))) return void link(m.action, ctx);
   if (m.event === "dialDown" && f) { view.set(tk, 0); paintAll(tk); }
 };
