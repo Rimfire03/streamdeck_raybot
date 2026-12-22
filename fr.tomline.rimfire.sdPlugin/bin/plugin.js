@@ -15,6 +15,11 @@ const QUEUE_ID = "queue"; // module « liste d'attente » du panneau
 const MODULES = "fr.tomline.rimfire.modules";
 const WHEEL = "fr.tomline.rimfire.wheel";
 const EVENT = "fr.tomline.rimfire.lastevent";
+const CLIP = "fr.tomline.rimfire.clip";
+const SHOUTOUT = "fr.tomline.rimfire.shoutout";
+const TIMER = "fr.tomline.rimfire.timer";
+const SUBATHON = "fr.tomline.rimfire.subathon";
+const TOOL = { [CLIP]: "clip", [SHOUTOUT]: "shoutout", [TIMER]: "timer", [SUBATHON]: "subathon" };
 let global = {}; // { url, token, exe }
 const ctxs = new Map(); // context -> { action, settings }
 
@@ -46,26 +51,64 @@ let rejected = ""; // dernier jeton que le site ne connaît pas
 const linked = () => !!global.token && global.token !== rejected;
 function needsLink(c) {
   if (!c || linked()) return false;
-  if (c.action === MODULES || c.action === QUEUE || c.action === GIVEAWAY) return true;
+  if (c.action === MODULES || c.action === QUEUE || c.action === GIVEAWAY || TOOL[c.action]) return true;
   if (c.action === WHEEL) return !String(c.settings.wheel || "").trim(); // une adresse collée marche sans compte
   if (c.action === EVENT) return !!global.token || !String(c.settings.alerts || "").trim();
   return false;
 }
+// ---- Outils en direct : clip, shoutout, timer, subathon (route /tools). Timer et subathon affichent le temps restant sur la touche.
+let timers = null; // { at, timer: {started, running, remaining}, subathon: {…} }
+const clock = (sec) => { const s = Math.max(0, Math.ceil(sec)), h = Math.floor(s / 3600), p = (n) => String(n).padStart(2, "0"); return (h ? h + ":" : "") + p(Math.floor(s / 60) % 60) + ":" + p(s % 60); };
+const counting = () => linked() && [...ctxs.values()].some((c) => c.action === TIMER || c.action === SUBATHON);
+async function loadTimers() {
+  if (!counting()) return;
+  try { timers = { at: Date.now(), ...(await site("/tools")) }; drawTimers(); } catch { /* hors ligne : on garde le décompte local */ }
+}
+function drawTimers() {
+  if (!timers || !linked()) return;
+  ctxs.forEach((c, id) => {
+    const v = c.action === TIMER ? timers.timer : c.action === SUBATHON ? timers.subathon : null;
+    if (!v) return;
+    const title = v.started ? clock(v.remaining - (v.running ? (Date.now() - timers.at) / 1000 : 0)) : "";
+    if (title === (c.shown || "")) return;
+    c.shown = title;
+    send({ event: "setTitle", context: id, payload: title ? { title } : {} });
+  });
+}
+setInterval(drawTimers, 1000);
+setInterval(loadTimers, 5000);
+
+async function tool(action, s, ctx) {
+  const name = TOOL[action];
+  const body = { tool: name };
+  if (name === "shoutout") body.login = String(s.login || "").trim();
+  if (name === "timer" || name === "subathon") {
+    body.action = s.mode || "toggle";
+    if (body.action === "toggle") { const now = await site("/tools"); body.action = now[name].running ? "pause" : "start"; }
+    if (body.action === "add") body.seconds = Math.round((Number(s.minutes) || 5) * 60);
+  }
+  const r = await site("/tools", body);
+  if (r.timer) { timers = { at: Date.now(), ...r }; drawTimers(); }
+}
+
 function markLink() {
   ctxs.forEach((c, id) => {
     if (c.action === EVENT) return paint(id, tokenOf(c.settings));
     const lier = needsLink(c);
     if (!lier && !c.lier) return;
     c.lier = lier;
+    c.shown = "";
     send({ event: "setTitle", context: id, payload: lier ? { title: "Lier" } : {} }); // sans titre : celui de la touche revient
   });
 }
 let synced = ""; // compte et site des flux en cours
 function resync() {
+  timers = null;
   const now = `${global.token || ""}|${global.url || ""}`;
   if (now !== synced) { synced = now; ov = null; rejected = ""; feeds.forEach((f) => clearInterval(f.timer)); feeds.clear(); view.clear(); }
   markLink();
   ctxs.forEach((_, c) => { refresh(c); startFeed(c); });
+  loadTimers();
 }
 
 // Liaison au compte du site (flux « code appareil », comme Stream Launcher) : le navigateur s'ouvre sur le site, on clique « Autoriser », le jeton revient seul.
@@ -228,6 +271,7 @@ ws.onmessage = async ({ data }) => {
       ctxs.set(ctx, { action: m.action, settings: migrateSettings(ctx, m.action, m.payload.settings || {}) });
       markLink();
       refresh(ctx);
+      if (m.action === TIMER || m.action === SUBATHON) loadTimers();
       break;
     case "willDisappear":
       ctxs.delete(ctx);
@@ -254,6 +298,7 @@ ws.onmessage = async ({ data }) => {
         else if (m.action === QUEUE) await modules({ ids: QUEUE_ID, mode: s.mode }, ctx);
         else if (m.action === WHEEL) await wheel(s, ctx);
         else if (m.action === GIVEAWAY) await giveaway(s, ctx);
+        else if (TOOL[m.action]) await tool(m.action, s, ctx);
         send({ event: "showOk", context: ctx });
       } catch (e) {
         send({ event: "logMessage", payload: { message: `${m.action}: ${e.message}` } });

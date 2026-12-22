@@ -1,7 +1,7 @@
 {
   "SDKVersion": 3,
   "Name": "Raybot",
-  "Version": "0.4.1.0",
+  "Version": "0.5.0.0",
   "Author": "TomLine prod&co",
   "Description": "Pilote Stream Launcher et le Panel Raybot depuis le Stream Deck.",
   "UUID": "fr.tomline.rimfire",
@@ -147,6 +147,70 @@
         {
           "Image": "imgs/queue-on",
           "Title": "File"
+        }
+      ]
+    },
+    {
+      "UUID": "fr.tomline.rimfire.clip",
+      "Name": "Clip",
+      "Tooltip": "Crée un clip du live.",
+      "Icon": "imgs/clip",
+      "PropertyInspectorPath": "ui/clip.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/clip",
+          "Title": "Clip"
+        }
+      ]
+    },
+    {
+      "UUID": "fr.tomline.rimfire.shoutout",
+      "Name": "Shoutout",
+      "Tooltip": "Lance un shoutout (pseudo choisi, ou dernier raid).",
+      "Icon": "imgs/shoutout",
+      "PropertyInspectorPath": "ui/shoutout.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/shoutout",
+          "Title": "SO"
+        }
+      ]
+    },
+    {
+      "UUID": "fr.tomline.rimfire.timer",
+      "Name": "Timer",
+      "Tooltip": "Démarre, met en pause ou remet à zéro le timer ; affiche le temps restant.",
+      "Icon": "imgs/timer",
+      "PropertyInspectorPath": "ui/timer.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/timer",
+          "Title": "Timer"
+        }
+      ]
+    },
+    {
+      "UUID": "fr.tomline.rimfire.subathon",
+      "Name": "Subathon",
+      "Tooltip": "Démarre, met en pause, ajoute du temps ou remet à zéro le subathon ; affiche le temps restant.",
+      "Icon": "imgs/subathon",
+      "PropertyInspectorPath": "ui/subathon.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/subathon",
+          "Title": "Subathon"
         }
       ]
     }
