@@ -403,7 +403,7 @@ function card(ev, idx, n, pos, total, chosen) {
     }
     case "amount": {
       if (amount) return svg(T(100, 60, fit(amount, 188, 56, 24), amount) + T(100, 88, 18, UNIT[ev.type] || name, "#bbb", 400), "#111", stripe);
-      if (v.tier) return svg(T(100, 62, 34, "Tier " + v.tier) + T(100, 88, 16, name, "#bbb", 400), "#111", stripe);
+      if (v.tier) return svg(T(100, 62, 34, v.tier === "Prime" ? "Prime" : "Tier " + v.tier) + T(100, 88, 16, name, "#bbb", 400), "#111", stripe);
       return svg(T(100, 62, 34, `${pos + 1}/${total}`) + T(100, 88, 14, "historique", "#bbb", 400), "#111", stripe);
     }
     case "who": {

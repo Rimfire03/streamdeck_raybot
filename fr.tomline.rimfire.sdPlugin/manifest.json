@@ -1,7 +1,7 @@
 {
   "SDKVersion": 3,
   "Name": "Raybot",
-  "Version": "0.5.0.0",
+  "Version": "0.5.1.0",
   "Author": "TomLine prod&co",
   "Description": "Pilote Stream Launcher et le Panel Raybot depuis le Stream Deck.",
   "UUID": "fr.tomline.rimfire",
